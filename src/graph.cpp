@@ -35,19 +35,17 @@ void printAdjacencyMatrix(const adjacency_matrix_t &matrix, const bool directed,
     }
 }
 
-GraphHandler::GraphHandler(int vertices, bool directed) : vertices(vertices), directed(directed)
+GraphHandler::GraphHandler(int vertices, bool directed, int overlayingGraphs)
+    : vertices(vertices), directed(directed), overlayingGraphs(overlayingGraphs)
 {
     if (directed)
-        numVariables = vertices * vertices - vertices;
+        edgesPerLayer = vertices * vertices - vertices;
     else
-        numVariables = vertices * (vertices - 1) / 2;
+        edgesPerLayer = vertices * (vertices - 1) / 2;
 
-    if (overlayingGraphs > 1)
-    {
-        numVariables *= overlayingGraphs;
-        EXIT_UNWANTED_STATE // not supported yet
-    }
+    numVariables = edgesPerLayer * overlayingGraphs;
 
+    // Layer-0 edge variables (for single-graph compatibility)
     vertexPair2Lit = vector<vector<lit_t>>(vertices, vector<lit_t>(vertices, 0));
     int counter = 1;
     for (int i = 0; i < vertices; i++)
@@ -60,6 +58,31 @@ GraphHandler::GraphHandler(int vertices, bool directed) : vertices(vertices), di
 
             if (!directed)
                 vertexPair2Lit[j][i] = vertexPair2Lit[i][j];
+        }
+    }
+
+    // Multi-layer table: for overlayingGraphs > 1, layers 0..L-1 each have their own edge variables.
+    // Variables are laid out as: layer 0 vars 1..edgesPerLayer, layer 1 vars edgesPerLayer+1..2*edgesPerLayer, etc.
+    if (overlayingGraphs >= 1)
+    {
+        vertexPair2LitMulti = vector<vector<vector<lit_t>>>(
+            overlayingGraphs, vector<vector<lit_t>>(vertices, vector<lit_t>(vertices, 0)));
+        for (int layer = 0; layer < overlayingGraphs; layer++)
+        {
+            int layerOffset = layer * edgesPerLayer;
+            int innerCounter = 1;
+            for (int i = 0; i < vertices; i++)
+            {
+                for (int j = directed ? 0 : i + 1; j < vertices; j++)
+                {
+                    if (directed && i == j)
+                        continue;
+                    vertexPair2LitMulti[layer][i][j] = layerOffset + innerCounter;
+                    if (!directed)
+                        vertexPair2LitMulti[layer][j][i] = vertexPair2LitMulti[layer][i][j];
+                    innerCounter++;
+                }
+            }
         }
     }
 }
@@ -112,6 +135,48 @@ clause_t GraphHandler::theClauseThatBlocks(const forbidden_graph_t &fg)
             clause.push_back(-vertexPair2Lit[edge.first][edge.second]);
         else // assum that not truth_value_unknown
             clause.push_back(vertexPair2Lit[edge.first][edge.second]);
+    }
+    return clause;
+}
+
+vector<adjacency_matrix_t> GraphHandler::assignment2graphMulti(const vector<truth_value_t> &assignment)
+{
+    vector<adjacency_matrix_t> matrices(overlayingGraphs,
+        adjacency_matrix_t(vertices, vector<truth_value_t>(vertices, truth_value_unknown)));
+    for (int layer = 0; layer < overlayingGraphs; layer++)
+    {
+        for (int i = 0; i < vertices; i++)
+        {
+            for (int j = directed ? 0 : i + 1; j < vertices; j++)
+            {
+                if (directed && i == j)
+                    continue;
+                lit_t var = vertexPair2LitMulti[layer][i][j];
+                if (assignment[var] == truth_value_true)
+                    matrices[layer][i][j] = truth_value_true;
+                else if (assignment[var] == truth_value_false)
+                    matrices[layer][i][j] = truth_value_false;
+                if (!directed)
+                    matrices[layer][j][i] = matrices[layer][i][j];
+            }
+        }
+    }
+    return matrices;
+}
+
+clause_t GraphHandler::theClauseThatBlocksMulti(const vector<forbidden_graph_t> &fgs)
+{
+    clause_t clause;
+    for (int layer = 0; layer < (int)fgs.size(); layer++)
+    {
+        for (auto signedEdge : fgs[layer])
+        {
+            auto edge = signedEdge.second;
+            if (signedEdge.first == truth_value_true)
+                clause.push_back(-vertexPair2LitMulti[layer][edge.first][edge.second]);
+            else
+                clause.push_back(vertexPair2LitMulti[layer][edge.first][edge.second]);
+        }
     }
     return clause;
 }

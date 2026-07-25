@@ -16,6 +16,7 @@ void initOptions(SolverConfig &config, struct minimality_config_t &minimalityCon
       ("all-graphs,a", po::bool_switch(&config.allModels), "Generate all graphs until unsatisfiable (otherwise exit after first solution)")
       ("vertices,v", po::value<int>(&config.vertices), "Generate graphs with this number of vertices")
       ("directed,d", po::bool_switch(&config.directed), "Generate directed graphs")
+      ("multi-graph", po::value<int>(&config.overlayingGraphs)->default_value(1), "Number of overlay graphs (edge layers) on the same vertex set; 1 = standard mode")
       ("no-SMS", po::bool_switch(&minimalityConfig.turnoffSMS), "Turn off SMS, i.e., no minimality check")
       ("dimacs", po::value<string>() ,"File containing the encoding for the wished for graphs, in DIMACS format")
       ;
@@ -49,6 +50,7 @@ void initOptions(SolverConfig &config, struct minimality_config_t &minimalityCon
     
 
     other_opts.add_options()
+      ("proof", po::value<std::string>(&config.proofFile), "Write a DRAT proof to the given file (CaDiCaL native format)")
       ("simplify", po::value<std::string>(&config.simplifiedFormulaFile), "Simplify the CNF formula and write it to the given file. (Directly after prerun)")
       ("learned-clauses", po::value<std::string>(&config.learnedClausesFile),"Write the learned clauses to the given file after prerun")
       ("max-learned-clause-size", po::value<int>(&config.maxPrintedLearnedClauseSize)->default_value(5), "The maximal size of the learned clauses that should be printed (also for `simplify`)")
@@ -169,7 +171,19 @@ GraphSolver *createSolver(SolverConfig &config, struct minimality_config_t &mini
     {
         int maxVar;
         solver->read_dimacs(dimacsFile.c_str(), maxVar);
+        int oldNumVars = solver->numVars;
         solver->numVars = std::max(solver->numVars, maxVar);
+        // Resize internal tracking structures BEFORE observing new vars so that
+        // notify_assignment never writes out-of-bounds.
+        solver->extendVarTracking(solver->numVars);
+        // Observe any new variables introduced by the DIMACS file so that
+        // notify_assignment is called on them and currentAssignment tracks them.
+        // This is essential when users add CNF auxiliary variables (e.g., for
+        // cardinality counters in color-symmetry breakers).
+        for (int v = oldNumVars + 1; v <= solver->numVars; v++)
+        {
+            solver->add_observed_var(v);
+        }
     }
 
     if (!config.cubeFileTest.empty())

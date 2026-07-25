@@ -193,6 +193,7 @@ public:
 class PartiallyDefinedMultiGraphChecker : public GraphChecker
 {
 public:
+    virtual ~PartiallyDefinedMultiGraphChecker() = default;
     int counter = 0; // number of calls since last check
     int frequency = 30;
     bool checkFinal = true; // force check for fully defined graphs

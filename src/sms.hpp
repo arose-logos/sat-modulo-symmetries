@@ -18,6 +18,7 @@ typedef struct
   // graph structure
   int vertices = 1;
   bool directed = false;
+  int overlayingGraphs = 1; // number of overlay graph layers (1 = standard, >1 = multigraph mode)
   bool allModels = false;
   bool hideGraphs = false; // if true, the graphs are not printed
   bool checkSolutionInProp = true;
@@ -70,6 +71,8 @@ public:
     if (graphHandler)
       delete graphHandler;
     for (auto c : partiallyDefinedGraphCheckers)
+      delete c;
+    for (auto c : partiallyDefinedMultiGraphCheckers)
       delete c;
     for (auto c : complexFullyDefinedGraphCheckers)
       delete c;
@@ -127,11 +130,13 @@ private:
   // part for adding propagators
 public:
   void addPartiallyDefinedGraphChecker(PartiallyDefinedGraphChecker *checker) { partiallyDefinedGraphCheckers.push_back(checker); }
+  void addPartiallyDefinedMultiGraphChecker(PartiallyDefinedMultiGraphChecker *checker) { partiallyDefinedMultiGraphCheckers.push_back(checker); }
   void addComplexFullyDefinedGraphChecker(ComplexFullyDefinedGraphChecker *checker) { complexFullyDefinedGraphCheckers.push_back(checker); }
 
 private:
   GraphHandler *graphHandler;
   vector<PartiallyDefinedGraphChecker *> partiallyDefinedGraphCheckers;
+  vector<PartiallyDefinedMultiGraphChecker *> partiallyDefinedMultiGraphCheckers;
   vector<ComplexFullyDefinedGraphChecker *> complexFullyDefinedGraphCheckers;
 
   // ------------------------------------propagators and listeners------------------------------------

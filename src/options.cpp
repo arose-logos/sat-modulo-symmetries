@@ -1,5 +1,7 @@
 #include "options.hpp"
 
+#include <stdexcept>
+
 po::options_description main_opts("Main options");
 po::options_description output_opts("Output options");
 po::options_description minimality_opts("Minimality checker options");
@@ -16,6 +18,7 @@ void initOptions(SolverConfig &config, struct minimality_config_t &minimalityCon
       ("all-graphs,a", po::bool_switch(&config.allModels), "Generate all graphs until unsatisfiable (otherwise exit after first solution)")
       ("vertices,v", po::value<int>(&config.vertices), "Generate graphs with this number of vertices")
       ("directed,d", po::bool_switch(&config.directed), "Generate directed graphs")
+      ("multi-graph", po::value<int>(&config.overlayingGraphs)->default_value(1), "Number of overlay graphs (edge layers) on the same vertex set; 1 = standard mode")
       ("no-SMS", po::bool_switch(&minimalityConfig.turnoffSMS), "Turn off SMS, i.e., no minimality check")
       ("dimacs", po::value<string>() ,"File containing the encoding for the wished for graphs, in DIMACS format")
       ;
@@ -162,6 +165,12 @@ void addPropagators(GraphSolver *solver, const propagators_config_t &propagators
 
 GraphSolver *createSolver(SolverConfig &config, struct minimality_config_t &minimalitConfig, propagators_config_t &propagatorsConfig, string dimacsFile)
 {
+    if (config.overlayingGraphs < 1)
+        throw std::invalid_argument("--multi-graph must be at least 1");
+    if (config.directed && config.overlayingGraphs > 1)
+        throw std::invalid_argument(
+            "--multi-graph values greater than 1 currently support undirected graphs only");
+
     GraphSolver *solver = new GraphSolver(config, minimalitConfig);
     solver->set("quiet", 1);
 

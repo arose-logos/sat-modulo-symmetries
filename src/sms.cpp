@@ -11,7 +11,7 @@ GraphSolver::GraphSolver(SolverConfig config, struct minimality_config_t minimal
   this->vertices = config.vertices;
   connect_external_propagator(this);
   connect_fixed_listener(this);
-  graphHandler = new GraphHandler(vertices, config.directed);
+  graphHandler = new GraphHandler(vertices, config.directed, config.overlayingGraphs);
   int numVariables = graphHandler->getNumVariables();
   this->numVars = numVariables;
   currentAssignment = vector<truth_value_t>(numVariables + 1, truth_value_unknown);
@@ -33,8 +33,25 @@ GraphSolver::GraphSolver(SolverConfig config, struct minimality_config_t minimal
 
   if (!minimality_config.turnoffSMS)
   {
-    // add minimality checker
-    addPartiallyDefinedGraphChecker(new MinimalityChecker(minimality_config, vertices, config.directed));
+    if (config.overlayingGraphs > 1)
+    {
+      // Multigraph minimality checker: dynamic canonicity over the joint multi-layer structure
+      if (minimality_config.initialPartition.empty())
+        minimality_config.initialPartition = getDefaultInitialPartition(vertices);
+      if (minimality_config.vertexOrderings.empty())
+        minimality_config.vertexOrderings = getDefaultVertexOrderings(vertices);
+      addPartiallyDefinedMultiGraphChecker(new MultipleMinimalityChecker(
+          minimality_config.frequency,
+          minimality_config.initialPartition,
+          minimality_config.vertexOrderings,
+          minimality_config.cutoff,
+          nullptr));
+    }
+    else
+    {
+      // standard single-graph minimality checker
+      addPartiallyDefinedGraphChecker(new MinimalityChecker(minimality_config, vertices, config.directed));
+    }
   }
 
   // TODO adapt on whether directed/bipartite/hypergraph ....
@@ -98,6 +115,22 @@ bool GraphSolver::checkPartiallyDefined(bool isFullyDefined)
   {
     addClause(graphHandler->theClauseThatBlocks(forbiddenGraph), config.redundantPropClauses);
     return false;
+  }
+
+  // Multi-graph checkers (e.g. MultipleMinimalityChecker for overlay-graph mode)
+  if (!partiallyDefinedMultiGraphCheckers.empty())
+  {
+    vector<adjacency_matrix_t> matrices = graphHandler->assignment2graphMulti(currentAssignment);
+    try
+    {
+      for (auto checker : this->partiallyDefinedMultiGraphCheckers)
+        checker->check(matrices, isFullyDefined);
+    }
+    catch (const vector<forbidden_graph_t> forbiddenGraphs)
+    {
+      addClause(graphHandler->theClauseThatBlocksMulti(forbiddenGraphs), config.redundantPropClauses);
+      return false;
+    }
   }
 
   if (!inPrerunState && config.simpleAssignmentCutoff && graphHandler->numAssigned(currentAssignment) >= config.simpleAssignmentCutoff) // TODO also check that not in prerun state
@@ -335,8 +368,16 @@ int GraphSolver::sms_main_loop(vector<int> assumptions, int timeout)
 
       if (!config.hideGraphs)
       {
-        adjacency_matrix_t matrix = graphHandler->assignment2graph(currentAssignment); // TODO check whether crrentAssignment can really be used outside IPASIR-UP
-        graphHandler->print(matrix);
+        if (config.overlayingGraphs > 1)
+        {
+          vector<adjacency_matrix_t> matrices = graphHandler->assignment2graphMulti(currentAssignment);
+          graphHandler->printMulti(matrices);
+        }
+        else
+        {
+          adjacency_matrix_t matrix = graphHandler->assignment2graph(currentAssignment);
+          graphHandler->print(matrix);
+        }
       }
 
       if (config.allModels)
@@ -474,8 +515,16 @@ bool GraphSolver::cb_check_found_model(const std::vector<int> &)
     PRINT_CURRENT_LINE
     if (!config.hideGraphs)
     {
-      adjacency_matrix_t matrix = graphHandler->assignment2graph(currentAssignment);
-      graphHandler->print(matrix);
+      if (config.overlayingGraphs > 1)
+      {
+        vector<adjacency_matrix_t> matrices = graphHandler->assignment2graphMulti(currentAssignment);
+        graphHandler->printMulti(matrices);
+      }
+      else
+      {
+        adjacency_matrix_t matrix = graphHandler->assignment2graph(currentAssignment);
+        graphHandler->print(matrix);
+      }
     }
 
     blockSolution();
@@ -538,6 +587,9 @@ void GraphSolver::printStats()
   printf("Average depth: %f\n", (double)stats.summedDepth / stats.depthCalls);
 
   for (auto checker : this->partiallyDefinedGraphCheckers)
+    checker->printStats();
+
+  for (auto checker : this->partiallyDefinedMultiGraphCheckers)
     checker->printStats();
 
   for (auto checker : this->complexFullyDefinedGraphCheckers)
